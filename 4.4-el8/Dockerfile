@@ -37,9 +37,9 @@ RUN set -eux; \
 	rm -rf /var/cache/dnf
 
 # grab gosu for easy step-down from root (https://github.com/tianon/gosu/releases)
-ENV GOSU_VERSION 1.17
+ENV GOSU_VERSION 1.20
 # grab "js-yaml" for parsing mongod's YAML config files (https://github.com/nodeca/js-yaml/releases)
-ENV JSYAML_VERSION 3.13.1
+ENV JSYAML_VERSION 3.15.3
 
 RUN set -eux; \
 	\
@@ -95,13 +95,26 @@ RUN printf '%s\n' \
 	> "/etc/yum.repos.d/${MONGO_PACKAGE}-${MONGO_MAJOR}.repo"
 
 # https://docs.mongodb.org/v4.4/release-notes/4.4/
-ENV MONGO_VERSION 4.4.31
-# 06/11/2026 (packages), tag r4.4.31: https://github.com/mongodb/mongo/commit/cfe43bb3f7ade50c4ee108dfc329d6d4d3318b41
-# fixes CVE-2026-11933 (SERVER-128125, use-after-free in server-side JavaScript)
-# mongod --version: gitVersion 0fdaf65411c54e22c8a3d708454d7450dac6b6bf
+ENV MONGO_VERSION 4.4.32
+# 11/10/2026, tag r4.4.32: https://github.com/mongodb/mongo/compare/r4.4.31...r4.4.32
+# SERVER-138119 (readConcern.afterOpTime only for internal users), SERVER-138175 (primary catch-up)
+# (4.4.31 fixed CVE-2026-11933, SERVER-128125, use-after-free in server-side JavaScript)
+
+# https://www.mongodb.com/docs/database-tools/release-notes/ - versioned apart from the server. The 4.4 repo
+# stops at an old build (Go 1.21), so take the current package; sha256 from
+# https://downloads.mongodb.org/tools/db/release.json
+ENV MONGO_TOOLS_VERSION 100.20.1
 
 RUN set -eux; \
+	case "$(uname -m)" in \
+		x86_64) toolsSha256='75b26b8491e07e549d34626b9b16a4d29864559531dc14c65644783b3a6b9a35' ;; \
+		aarch64) toolsSha256='8bc491e1d01d39fe6104ab1db2a048039f97030226201a948b5d37e10e2cab32' ;; \
+		*) echo >&2 "unsupported architecture: $(uname -m)"; exit 1 ;; \
+	esac; \
+	curl -fsSL -o /tmp/mongodb-database-tools.rpm "https://fastdl.mongodb.org/tools/db/mongodb-database-tools-rhel88-$(uname -m)-$MONGO_TOOLS_VERSION.rpm"; \
+	echo "$toolsSha256  /tmp/mongodb-database-tools.rpm" | sha256sum -c -; \
 	dnf -y install \
+		/tmp/mongodb-database-tools.rpm \
 		${MONGO_PACKAGE}-$MONGO_VERSION \
 		${MONGO_PACKAGE}-server-$MONGO_VERSION \
 		${MONGO_PACKAGE}-shell-$MONGO_VERSION \
@@ -109,9 +122,10 @@ RUN set -eux; \
 		${MONGO_PACKAGE}-tools-$MONGO_VERSION \
 	; \
 	dnf clean all; \
-	rm -rf /var/cache/dnf /var/lib/mongo /var/log/mongodb; \
+	rm -rf /var/cache/dnf /var/lib/mongo /var/log/mongodb /tmp/mongodb-database-tools.rpm; \
 	mv /etc/mongod.conf /etc/mongod.conf.orig; \
-	mongod --version | head -n 1 | grep -F "v$MONGO_VERSION"
+	mongod --version | head -n 1 | grep -F "v$MONGO_VERSION"; \
+	mongodump --version | head -n 1 | grep -F "$MONGO_TOOLS_VERSION"
 
 # Debian-compatible update-ca-certificates (the fleet's compose command calls it)
 RUN mkdir -p /usr/local/share/ca-certificates
